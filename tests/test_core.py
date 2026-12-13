@@ -211,3 +211,54 @@ def test_install_claude_settings_merges(tmp_path):
     install_claude(p, uninstall=True)
     d = json.loads(p.read_text())
     assert d["hooks"] == {"PreToolUse": [mine]} and (tmp_path / "settings.json.bak").exists()
+
+
+FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures"
+
+
+@pytest.mark.parametrize("agent,events", [("pi", 7), ("opencode", 6)])
+def test_real_agent_hook_logs(env, agent, events):
+    """Logs recorded from real pi 0.73 and opencode 1.19.6 runs (bash ok + bash failing)."""
+    import shutil
+    from screentrail.capture.agenthooks import AgentHookIngester
+    cfg, db = env
+    shutil.copy(FIXTURES / f"{agent}_hooks.jsonl", cfg.home / "agent_hooks.log")
+    assert AgentHookIngester(cfg, db, None).ingest_once() == events
+    tools = {r["text"]: r["meta"] for r in db.search(None, kinds=["agent_tool"])}
+    ok = tools["echo screentrail-e2e-ok"]
+    bad = tools["ls /nonexistent-screentrail-dir"]
+    assert ok["status"] == "ok" and ok["exit"] == 0 and "screentrail-e2e-ok" in str(ok.get("output"))
+    assert bad["status"] == "failed" and bad["exit"] == 2
+    assert all(r["app"] == agent for r in db.search(None, kinds=["agent_tool", "agent_prompt"]))
+    assert db.search("test commands", kinds=["agent_prompt"])
+    assert db.search(None, kinds=["agent"])[-1]["meta"]["event"] == "start"
+
+
+def test_install_file_integrations(tmp_path, monkeypatch):
+    from screentrail.capture.agenthooks import install_file_integration
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    oc = install_file_integration("opencode", None)
+    assert oc.endswith(".config/opencode/plugins/screentrail.js")
+    assert "export default" in open(oc).read()
+    pi = install_file_integration("pi", str(tmp_path / "proj"))
+    assert pi.endswith("proj/.pi/extensions/screentrail.ts")
+    install_file_integration("pi", str(tmp_path / "proj"), uninstall=True)
+    assert not __import__("os").path.exists(pi)
+
+
+@pytest.mark.skipif(__import__("shutil").which("node") is None, reason="node not installed")
+def test_opencode_plugin_v2_api(env):
+    import os, subprocess
+    from pathlib import Path
+    from screentrail.capture.agenthooks import AgentHookIngester
+    cfg, db = env
+    root = Path(__file__).parent.parent
+    subprocess.run(["node", str(root / "tests/js/opencode_v2_harness.mjs"),
+                    str(root / "screentrail/integrations/opencode.js")], check=True,
+                   env={**os.environ, "SCREENTRAIL_HOME": str(cfg.home)}, capture_output=True)
+    assert AgentHookIngester(cfg, db, None).ingest_once() == 6
+    tools = {r["text"]: r["meta"] for r in db.search(None, kinds=["agent_tool"])}
+    assert tools["nmap -sn 10.0.0.0/24"]["status"] == "ok"
+    assert tools["https://example.com"]["status"] == "failed"
+    assert db.search("subnet", kinds=["agent_prompt"])

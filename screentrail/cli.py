@@ -105,17 +105,21 @@ def cmd_hook(args, cfg):
 
 
 def cmd_agent_hook(args, cfg):
-    from .capture.agenthooks import install_claude
-    if args.agent != "claude":
-        sys.exit("only 'claude' (Claude Code) hooks are supported so far")
-    target = Path(args.project).expanduser() / ".claude" / "settings.local.json" if args.project \
-        else Path("~/.claude/settings.json")
-    path = install_claude(target, uninstall=args.uninstall)
-    if args.uninstall:
-        print(f"removed screentrail hooks from {path}")
-    else:
-        print(f"installed screentrail hooks in {path} (backup: {path}.bak)\n"
-              "New Claude Code sessions now log every tool call, prompt and session start/end.")
+    from .capture.agenthooks import install_claude, install_file_integration
+    agents = ["claude", "opencode", "pi"] if args.agent == "all" else [args.agent]
+    for agent in agents:
+        if agent == "claude":
+            target = Path(args.project).expanduser() / ".claude" / "settings.local.json" \
+                if args.project else Path("~/.claude/settings.json")
+            path = install_claude(target, uninstall=args.uninstall)
+        else:
+            path = install_file_integration(agent, args.project, uninstall=args.uninstall)
+        if args.uninstall:
+            print(f"{agent}: removed screentrail integration from {path}")
+        else:
+            print(f"{agent}: installed {path}")
+    if not args.uninstall:
+        print("New agent sessions now log every tool call, prompt and session start/end.")
 
 
 def cmd_mcp(args, cfg):
@@ -197,11 +201,11 @@ def main(argv=None):
     h.add_argument("--install", action="store_true", help="append to ~/.bashrc or ~/.zshrc")
     h.set_defaults(fn=cmd_hook)
 
-    ah = sub.add_parser("agent-hook", help="log every tool call an agent makes (Claude Code hooks)")
+    ah = sub.add_parser("agent-hook", help="log every tool call an agent makes "
+                                           "(Claude Code, opencode, pi)")
     ah.add_argument("action", choices=["install"])
-    ah.add_argument("agent", nargs="?", default="claude", choices=["claude"])
-    ah.add_argument("--project", help="install for one project (.claude/settings.local.json) "
-                                      "instead of all projects (~/.claude/settings.json)")
+    ah.add_argument("agent", nargs="?", default="claude", choices=["claude", "opencode", "pi", "all"])
+    ah.add_argument("--project", help="install into one project directory instead of globally")
     ah.add_argument("--uninstall", action="store_true")
     ah.set_defaults(fn=cmd_agent_hook)
 

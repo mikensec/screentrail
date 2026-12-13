@@ -11,7 +11,7 @@ A local recorder for a single workstation. It records what the operator and thei
 - **AI agents**:
   - Agent sessions starting and stopping.
   - **Every process an agent spawns.** As root on Linux this comes from kernel process events, so even millisecond-long commands are seen.
-  - **Every tool call** Claude Code makes, from its hooks: the exact command, the files edited, the URLs fetched, status and exit code, duration and an output excerpt.
+  - **Every tool call** made by Claude Code, opencode or pi, through their hook and plugin systems: the exact command, the files edited, the URLs fetched, status and exit code, duration and an output excerpt.
   - The **prompts** agents were given.
 - **Notes**: timestamped milestones and findings, added with `strail note` or by an agent.
 
@@ -42,7 +42,7 @@ pip install -e '.[ocr]'     # optional OCR; also needs the tesseract binary:
 
 ```bash
 strail hook --install          # shell hook in ~/.bashrc or ~/.zshrc (open a new shell)
-strail agent-hook install      # Claude Code hooks in ~/.claude/settings.json (optional)
+strail agent-hook install all  # log agent tool calls: Claude Code, opencode and pi (optional)
 strail record                  # start recording (Ctrl+C to stop)
 ```
 
@@ -92,21 +92,48 @@ screentrail has three layers. Use the ones that fit your setup.
 |---|---|---|---|
 | **Process watcher** | Agent start and stop, and every process the agent spawns, with command line and cwd | Any agent whose program name matches `agent_patterns` | Polling mode (non-root, macOS, Windows) can miss commands shorter than 2 s |
 | **Kernel process events** (Linux, root) | Every exec by an agent or its descendants, the instant it happens (measured: 50 of 50 millisecond-long commands, against 0 of 50 when polling) | Any agent | Linux only. A process that exits before its details can be read is counted but not recorded |
-| **Agent hooks** | Every tool call with exact input, status, exit code, duration and output excerpt, plus prompts and session start/end. This includes tools that start no process (file edits, web fetches, MCP calls) | Claude Code (`strail agent-hook install`) | Needs an agent with a hook system |
+| **Agent integrations** | Every tool call with exact input, status, exit code, duration and output excerpt, plus prompts and session start/end. This includes tools that start no process (file edits, web fetches, MCP calls) | Claude Code, opencode, pi (`strail agent-hook install …`) | Needs an agent with a hook or plugin system |
 
 Set `agents_backend` in config.json to `auto` (the default: kernel events when allowed, otherwise polling), `kernel` or `poll`.
 
 `agent_patterns` are regexes matched against each process's *program name*: the executable, or the script an interpreter runs, so `node /usr/bin/claude` and `python -m aider` match. The defaults cover claude, codex, aider, gemini, cursor-agent, opencode, goose, amp, copilot and pi. Add your own in config.json.
 
-### Other agents (opencode, pi, VS Code, Cursor, …)
+### Agent integrations
+
+```bash
+strail agent-hook install claude      # Claude Code: hooks in ~/.claude/settings.json
+strail agent-hook install opencode    # opencode:    plugin  ~/.config/opencode/plugins/screentrail.js
+strail agent-hook install pi          # pi:          extension ~/.pi/agent/extensions/screentrail.ts
+strail agent-hook install all         # all three
+strail agent-hook install pi --project ~/work/acme   # one project only
+strail agent-hook install opencode --uninstall
+```
+
+| Agent | How | Tested with |
+|---|---|---|
+| Claude Code | Command hooks (`strail-hook`) merged into your settings, leaving your other hooks untouched | the documented hook format |
+| opencode | One plugin file covering both the V1 plugin API (opencode ≥ 1.18.29) and the V2 API | real opencode 1.19.6 run. The V2 API was tested through a harness, because no V2 release was available on npm |
+| pi | Extension using `session_start`, `input`, `tool_execution_start/end` and `user_bash` (your own `!` commands) | real pi 0.73 run |
+
+The opencode and pi integrations append straight to screentrail's log file, with no extra process per tool call. They honour `strail pause` and never block or change a tool call. The real runs used a fake model server; the logs they produced are in `tests/fixtures/`.
+
+### Other agents (VS Code, Cursor, Codex, …)
 - **Process watcher, screen, keys and shell capture** work with any agent. CLI agents are matched by program name. For editor-based agents (VS Code Copilot, Cline, Cursor), commands they run in the editor's terminal are captured by the shell hook, if that terminal loads your `~/.bashrc` / `~/.zshrc`. Matching the editor itself (e.g. `^code$`) would also attribute your own terminal commands to the "agent", so that isn't a default.
-- **MCP server**: any MCP-capable client (opencode, VS Code, Cursor, Claude Desktop, …) can use `strail mcp`.
-- **Hooks for other agents**: `strail-hook <agent-name>` reads one JSON event on stdin and logs it, never failing and never printing. Any agent or plugin system that can run a command can call it with the same fields Claude Code uses:
+- **MCP server**: any MCP-capable client (VS Code, Cursor, Claude Desktop, …) can use `strail mcp`.
+- **Write your own integration**: append one JSON object per line to `~/.screentrail/agent_hooks.log`, or pipe it to `strail-hook <agent-name>`:
   ```json
-  {"hook_event_name": "PreToolUse", "session_id": "…", "cwd": "/path",
-   "tool_name": "Bash", "tool_use_id": "id-1", "tool_input": {"command": "ls -la"}}
+  {"_source": "myagent", "hook_event_name": "PreToolUse", "session_id": "…", "cwd": "/path",
+   "tool_name": "bash", "tool_use_id": "id-1", "tool_input": {"command": "ls -la"}}
   ```
-  `hook_event_name` is one of `SessionStart`, `UserPromptSubmit` (`prompt`), `PreToolUse`, `PostToolUse` (`tool_response`, `duration_ms`), `PostToolUseFailure` (`error`, `is_interrupt`) or `SessionEnd`. Ready-made integrations for other agents are on the roadmap.
+  `hook_event_name` is one of:
+  - `SessionStart`
+  - `UserPromptSubmit`, with `prompt`
+  - `PreToolUse`
+  - `PostToolUse`, with `tool_response`, `duration_ms` and optional `exit_code`
+  - `PostToolUseFailure`, with `error` and `is_interrupt`
+  - `SessionEnd`
+
+  `screentrail/integrations/` has working examples.
 
 ## MCP server
 
@@ -161,6 +188,7 @@ screentrail/
   capture/procevents.py  Linux netlink proc connector (fork/exec/exit events)
   capture/agenthooks.py  ingests agent_hooks.log; Claude Code settings installer
   agenthook.py           `strail-hook`: the tiny command agents call on every hook event
+  integrations/          opencode plugin (opencode.js) and pi extension (pi.ts)
   capture/window.py      focused app + title (X11 / macOS / Windows)
   ocr.py                 tesseract OCR: background worker, band cache, adaptive full pass
   db.py                  SQLite: one `events` table + FTS5 index
@@ -178,7 +206,7 @@ pytest -q
 ```
 
 ## Roadmap
-- Ready-made hook integrations for opencode, Codex and others.
+- More agent integrations (Codex, Gemini CLI, aider, …).
 - Kernel-level process events on macOS (Endpoint Security) and Windows (ETW).
 - Regex redaction (API keys, card numbers) and per-app capture rules.
 - A local web timeline viewer.

@@ -20,25 +20,27 @@ from .tail import TailIngester
 HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
                "PostToolUseFailure", "SubagentStop", "SessionEnd"]
 TOOL_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure"}
-_EXIT = re.compile(r"exit code[:\s]+(-?\d+)", re.I)
+_EXIT = re.compile(r"exit(?:ed with)?(?: status| code)[:\s]+(-?\d+)", re.I)
+INTEGRATIONS = ("claude", "opencode", "pi")
 
 
 def summarize_tool(tool: str, inp: dict) -> str:
-    """One searchable line describing what the tool call did."""
+    """One searchable line describing what the tool call did (works across agents:
+    Claude Code uses file_path, opencode filePath, pi path)."""
     if not isinstance(inp, dict):
         return str(inp)[:2000]
-    if tool == "Bash":
-        return inp.get("command", "")
-    for key in ("file_path", "notebook_path"):
-        if key in inp:
+    if isinstance(inp.get("command"), str):
+        return inp["command"]
+    for key in ("file_path", "filePath", "notebook_path", "path"):
+        if isinstance(inp.get(key), str) and not inp.get("pattern"):
             return inp[key]
-    if tool in ("Grep", "Glob"):
+    if inp.get("pattern"):
         return " ".join(str(x) for x in (inp.get("pattern"), inp.get("path")) if x)
-    if "url" in inp:
-        return inp["url"] + (f"  ({inp['prompt'][:200]})" if inp.get("prompt") else "")
-    if "query" in inp:
+    if inp.get("url"):
+        return inp["url"] + (f"  ({str(inp['prompt'])[:200]})" if inp.get("prompt") else "")
+    if inp.get("query"):
         return str(inp["query"])
-    if tool in ("Agent", "Task"):
+    if tool.lower() in ("agent", "task"):
         return f"{inp.get('description', '')}: {str(inp.get('prompt', ''))[:500]}"
     return json.dumps(inp, ensure_ascii=False, default=str)[:2000]
 
@@ -77,6 +79,8 @@ class AgentHookIngester(TailIngester):
             tool_id = ev.get("tool_use_id", "")
             text = summarize_tool(tool, ev.get("tool_input", {}))
             existing = self.db.find_by_meta("agent_tool", "tool_use_id", tool_id) if tool_id else None
+            if existing and existing["meta"].get("session_id") not in ("", session, None):
+                existing = None   # same id from a different session: not the same call
             meta = existing["meta"] if existing else {**base, "tool": tool, "tool_use_id": tool_id,
                                                       "status": "started"}
             if ev.get("mcp_server"):
@@ -93,8 +97,14 @@ class AgentHookIngester(TailIngester):
                     meta["exit"] = int(m.group(1))
             if ev.get("duration_ms") is not None:
                 meta["duration_ms"] = ev["duration_ms"]
-            if name != "PreToolUse" and tool == "Bash":
-                meta.setdefault("exit", 0 if meta["status"] == "ok" else None)
+            if ev.get("agent_name"):
+                meta["agent_name"] = ev["agent_name"]
+            if isinstance(ev.get("exit_code"), int):
+                meta["exit"] = ev["exit_code"]
+            if name != "PreToolUse" and tool.lower() == "bash" and meta.get("exit") is None:
+                meta["exit"] = 0 if meta["status"] == "ok" else None
+            if meta.get("status") == "ok" and meta.get("exit") not in (0, None):
+                meta["status"] = "failed"   # e.g. opencode reports a non-zero bash exit as completed
             if existing:
                 self.db.update_meta(existing["id"], meta)
             else:
@@ -121,7 +131,39 @@ class AgentHookIngester(TailIngester):
         return False
 
 
-# ---------- installing into Claude Code settings ----------
+# ---------- installing integrations ----------
+
+def _integration_source(name: str) -> str:
+    from importlib import resources
+    return resources.files("screentrail.integrations").joinpath(name).read_text()
+
+
+def install_file_integration(agent: str, project: str | None, uninstall: bool = False) -> str:
+    """opencode: a plugin file in ~/.config/opencode/plugins/ (or <project>/.opencode/plugins/).
+    pi: an extension file in ~/.pi/agent/extensions/ (or <project>/.pi/extensions/)."""
+    import os
+    if agent == "opencode":
+        if project:
+            folder = Path(project).expanduser() / ".opencode" / "plugins"
+        else:
+            base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+            folder = base / "opencode" / "plugins"
+        src, dest = "opencode.js", folder / "screentrail.js"
+    elif agent == "pi":
+        folder = (Path(project).expanduser() / ".pi" / "extensions") if project \
+            else Path.home() / ".pi" / "agent" / "extensions"
+        src, dest = "pi.ts", folder / "screentrail.ts"
+    else:
+        raise ValueError(f"unknown agent: {agent}")
+    if uninstall:
+        dest.unlink(missing_ok=True)
+        return str(dest)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest.write_text(_integration_source(src))
+    return str(dest)
+
+
+# ---------- Claude Code settings ----------
 
 def hook_command() -> str:
     exe = shutil.which("strail-hook")

@@ -33,4 +33,4 @@ strail-hook = "screentrail.agenthook:main"
 include = ["screentrail*"]
 
 [tool.setuptools.package-data]
-screentrail = ["hooks/*"]
+screentrail = ["hooks/*", "integrations/*.js", "integrations/*.ts"]

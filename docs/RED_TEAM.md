@@ -7,7 +7,7 @@ screentrail is an **operator activity recorder**: an operator log that writes it
 | Captured | Why it matters on an engagement |
 |---|---|
 | Every shell command, with folder, exit code and duration | The core of the operator log: what was run, from where, and whether it worked |
-| AI agents (Claude Code, Codex, aider, opencode, …): sessions, the prompts they were given, every tool call with result and exit code (Claude Code hooks), and every process they spawned | Accountability for autonomous tooling: what the agent actually did, not just what you asked it to do |
+| AI agents (Claude Code, opencode, pi, Codex, aider, …): sessions, the prompts they were given, every tool call with result and exit code (Claude Code, opencode and pi integrations), and every process they spawned | Accountability for autonomous tooling: what the agent actually did, not just what you asked it to do |
 | Screenshots (with optional OCR) | Evidence of GUI work, consoles, C2 dashboards and web apps that leave no shell history |
 | Keystrokes per window | Reconstructs work typed into GUIs, RDP sessions and web consoles |
 | Operator notes (`strail note`) | Milestones, findings and decisions, timestamped inline with the activity |
@@ -54,7 +54,7 @@ strail export --since "2026-12-03 13:00" --until "2026-12-03 15:00" --speed 20 -
 Pair the video with `strail log` for the same window, so defenders can match each action against their telemetry and detections.
 
 ### 4. AI agent accountability
-When agents run tooling during an engagement, the operator is still responsible for what they do. With `strail agent-hook install` and recording as root on Linux, screentrail captures:
+When agents run tooling during an engagement, the operator is still responsible for what they do. With `strail agent-hook install all` (Claude Code, opencode, pi) and recording as root on Linux, screentrail captures:
 - the prompt each agent session was given (`agent_prompt`)
 - every tool call: the exact command, files written, URLs fetched, and status, exit code, duration and an output excerpt (`agent_tool`)
 - every process the agent or its children executed, from kernel events, including commands that last milliseconds (`agent_cmd`)
@@ -76,7 +76,7 @@ A complete, timestamped trail protects the team. It shows what was **and was not
 export SCREENTRAIL_HOME=~/engagements/ACME-2026-12/screentrail
 strail config                                   # edit retention_days, excluded_apps, ocr
 strail hook --install
-strail agent-hook install                       # Claude Code: log every tool call
+strail agent-hook install all                   # Claude Code, opencode, pi: log every tool call
 sudo -E nohup strail record > /dev/null 2>&1 &  # root on Linux: kernel events for agent commands
 
 strail note -t start "Engagement start, ROE v1.2, scope 10.10.0.0/16"
@@ -98,7 +98,7 @@ The recording **will** contain sensitive client data, such as hostnames, credent
 - Start a shell command with a space to keep it out of the log.
 
 ## Known gaps (current version)
-- **Agent commands without root:** without root, or on macOS and Windows, spawned processes are polled every 2 s and short commands can be missed. Agent hooks still record every tool call for Claude Code. Commands from your own shells are always captured through the shell hook.
+- **Agent commands without root:** without root, or on macOS and Windows, spawned processes are polled every 2 s and short commands can be missed. Agent integrations still record every tool call for Claude Code, opencode and pi. Commands from your own shells are always captured through the shell hook.
 - **Agents without hooks:** for agents that have no hook integration yet, only spawned processes are recorded, not file edits or web requests.
 - **Network sessions aren't recorded:** commands typed inside SSH or RDP sessions are captured only as keystrokes and screenshots on the operator machine, not by a shell hook on the remote host.
 - **Timestamps:** these come from the operator machine's clock. Keep it NTP-synced, and record the time zone in your report, so the log lines up with defender telemetry.
