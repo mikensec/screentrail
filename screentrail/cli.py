@@ -38,10 +38,13 @@ def cmd_search(args, cfg):
             extra = f" (exit {m.get('exit')}, {m.get('cwd')})"
         elif r["kind"] == "agent":
             extra = f" [{m.get('event')}]"
+        elif r["kind"] == "agent_tool":
+            extra = f" [{m.get('tool')}: {m.get('status')}" + \
+                (f", exit {m['exit']}" if m.get("exit") is not None else "") + "]"
         where = r["app"] or ""
         if r["kind"] in ("frame", "keys") and r["title"]:
             where += f" — {r['title'][:50]}"
-        print(f"#{r['id']:<7} {fmt_ts(r['ts'])}  {r['kind']:<9} {where[:60]:<60} {text[:140]}{extra}")
+        print(f"#{r['id']:<7} {fmt_ts(r['ts'])}  {r['kind']:<12} {where[:60]:<60} {text[:140]}{extra}")
         if r["kind"] == "frame" and args.paths:
             print(f"         {r['path']}")
     if not rows:
@@ -66,7 +69,7 @@ def cmd_status(args, cfg):
     print(f"data dir : {cfg.home}")
     print(f"range    : {fmt_ts(s['first_ts'])} → {fmt_ts(s['last_ts'])}")
     for k in KINDS:
-        print(f"  {k:<9}: {s['counts'].get(k, 0)}")
+        print(f"  {k:<12}: {s['counts'].get(k, 0)}")
 
 
 def cmd_pause(args, cfg):
@@ -99,6 +102,20 @@ def cmd_hook(args, cfg):
     with open(rc, "a") as f:
         f.write(f"\n{line}\n")
     print(f"added to {rc}; open a new shell (or `source {RC_FILES[shell]}`)")
+
+
+def cmd_agent_hook(args, cfg):
+    from .capture.agenthooks import install_claude
+    if args.agent != "claude":
+        sys.exit("only 'claude' (Claude Code) hooks are supported so far")
+    target = Path(args.project).expanduser() / ".claude" / "settings.local.json" if args.project \
+        else Path("~/.claude/settings.json")
+    path = install_claude(target, uninstall=args.uninstall)
+    if args.uninstall:
+        print(f"removed screentrail hooks from {path}")
+    else:
+        print(f"installed screentrail hooks in {path} (backup: {path}.bak)\n"
+              "New Claude Code sessions now log every tool call, prompt and session start/end.")
 
 
 def cmd_mcp(args, cfg):
@@ -179,6 +196,14 @@ def main(argv=None):
     h.add_argument("shell", nargs="?", choices=["bash", "zsh", "powershell", "pwsh"])
     h.add_argument("--install", action="store_true", help="append to ~/.bashrc or ~/.zshrc")
     h.set_defaults(fn=cmd_hook)
+
+    ah = sub.add_parser("agent-hook", help="log every tool call an agent makes (Claude Code hooks)")
+    ah.add_argument("action", choices=["install"])
+    ah.add_argument("agent", nargs="?", default="claude", choices=["claude"])
+    ah.add_argument("--project", help="install for one project (.claude/settings.local.json) "
+                                      "instead of all projects (~/.claude/settings.json)")
+    ah.add_argument("--uninstall", action="store_true")
+    ah.set_defaults(fn=cmd_agent_hook)
 
     sub.add_parser("mcp", help="run the MCP server on stdio").set_defaults(fn=cmd_mcp)
 

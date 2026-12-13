@@ -16,7 +16,7 @@ DEFAULT_AGENT_PATTERNS = [
     # the executable's basename, or for interpreters (node, python, bash, npx, uvx, ...) the
     # script/module they run. Extensions like .exe/.js/.py are stripped first.
     r"^claude$", r"^codex$", r"^aider$", r"^gemini$", r"^cursor-agent$", r"^opencode$",
-    r"^goose$", r"^amp$", r"^copilot$",
+    r"^goose$", r"^amp$", r"^copilot$", r"^pi$",
 ]
 
 DEFAULT_EXCLUDED_APPS = [
@@ -45,8 +45,13 @@ class Config:
     # processes / agents
     agents_enabled: bool = True
     agents_interval: float = 2.0
+    # "auto": Linux kernel process events when running as root (sees every command an
+    # agent spawns, even millisecond ones), otherwise polling. "poll" or "kernel" to force.
+    agents_backend: str = "auto"
     agent_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_AGENT_PATTERNS))
     track_agent_children: bool = True   # log commands that agents spawn
+    agent_hooks_enabled: bool = True    # ingest events from `strail agent-hook install`
+    agent_hook_output_chars: int = 2000  # stdout/stderr kept per agent tool call (0 = none)
     # privacy
     excluded_apps: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_APPS))
     # retention

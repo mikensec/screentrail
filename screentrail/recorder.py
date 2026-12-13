@@ -58,6 +58,9 @@ def record(cfg: Config, *, screen: bool = True, keys: bool = True, shell: bool =
     if shell and cfg.shell_enabled:
         from .capture.shell import ShellIngester
         workers.append(("shell", ShellIngester(cfg, db, stop).run))
+    if agents and cfg.agent_hooks_enabled:
+        from .capture.agenthooks import AgentHookIngester
+        workers.append(("agent_hooks", AgentHookIngester(cfg, db, stop).run))
     if agents and cfg.agents_enabled:
         from .capture.agents import AgentWatcher
         workers.append(("agents", AgentWatcher(cfg, db, stop).run))

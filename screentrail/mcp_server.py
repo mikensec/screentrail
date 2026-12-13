@@ -25,7 +25,7 @@ mcp = _Server(
     ),
 )
 
-Kind = Literal["frame", "keys", "cmd", "agent", "agent_cmd", "note"]
+Kind = Literal["frame", "keys", "cmd", "agent", "agent_cmd", "agent_tool", "agent_prompt", "note"]
 
 
 def _fmt(e: dict, max_text: int = 500) -> dict:
@@ -50,7 +50,9 @@ def search(query: str = "", kinds: list[Kind] | None = None, since: str = "", un
 
     query: words to find (prefix match, all must appear); empty returns everything.
     kinds: filter to some of frame (screenshots/OCR), keys (typed text), cmd (shell commands),
-           agent (agent start/stop), agent_cmd (commands run by agents).
+           agent (agent start/stop), agent_cmd (processes agents spawned), agent_tool (agent
+           tool calls with status/output, from hooks), agent_prompt (prompts given to agents),
+           note (operator/agent notes).
     since/until: '15m', '2h', '3d', 'today', or ISO time. app: substring of app or window title.
     """
     rows = db.search(query or None, kinds=kinds, since=parse_time(since), until=parse_time(until),
@@ -79,8 +81,10 @@ def shell_history(query: str = "", since: str = "1d", failed_only: bool = False,
 
 @mcp.tool()
 def agent_activity(since: str = "1d", include_commands: bool = True, limit: int = 100) -> list[dict]:
-    """AI agent processes that started/stopped, and (optionally) the commands they spawned."""
-    kinds = ["agent", "agent_cmd"] if include_commands else ["agent"]
+    """AI agent sessions/processes that started/stopped, the prompts they were given, and
+    (optionally) every tool call (from agent hooks) and process they spawned."""
+    kinds = ["agent", "agent_prompt", "agent_tool", "agent_cmd"] if include_commands \
+        else ["agent", "agent_prompt"]
     rows = db.search(None, kinds=kinds, since=parse_time(since), limit=min(limit, 500), order="asc")
     return [_fmt(r) for r in rows]
 

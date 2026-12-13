@@ -8,17 +8,20 @@ import json
 from .db import DB
 from .timeutil import fmt_ts
 
-DEFAULT_LOG_KINDS = ["cmd", "agent", "agent_cmd", "note"]
+DEFAULT_LOG_KINDS = ["cmd", "agent", "agent_cmd", "agent_tool", "agent_prompt", "note"]
 
 
 def _row(e: dict) -> dict:
     m = e.get("meta") or {}
     where = {
         "cmd": m.get("cwd", ""), "agent": m.get("cwd", ""), "agent_cmd": m.get("cwd", ""),
+        "agent_tool": m.get("cwd", ""), "agent_prompt": m.get("cwd", ""),
     }.get(e["kind"], e.get("title", ""))
     actor = {"cmd": f"operator ({m.get('shell', e.get('app', ''))})",
              "agent": f"agent {e.get('app', '')} pid {m.get('pid', '')}",
              "agent_cmd": f"agent {m.get('agent', e.get('app', ''))} pid {m.get('agent_pid', '')}",
+             "agent_tool": f"agent {e.get('app', '')} tool {m.get('tool', '')}",
+             "agent_prompt": f"prompt to {e.get('app', '')}",
              "keys": f"operator keys ({e.get('app', '')})",
              "frame": f"screen ({e.get('app', '')})",
              "note": f"note ({m.get('by', 'operator')})"}.get(e["kind"], e["kind"])
@@ -27,6 +30,9 @@ def _row(e: dict) -> dict:
         detail = f"exit {m.get('exit')}" + (f", {m['duration']:.1f}s" if m.get("duration") else "")
     elif e["kind"] == "agent":
         detail = m.get("event", "") + (f", ran {m['duration']}s" if m.get("duration") else "")
+    elif e["kind"] == "agent_tool":
+        detail = m.get("status", "") + (f", exit {m['exit']}" if m.get("exit") is not None else "") \
+            + (f", {m['duration_ms'] / 1000:.1f}s" if m.get("duration_ms") else "")
     elif e["kind"] == "frame":
         detail = e.get("path", "")
     elif e["kind"] == "note" and m.get("tag"):

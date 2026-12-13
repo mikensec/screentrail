@@ -7,11 +7,9 @@ from __future__ import annotations
 
 import base64
 import logging
-import threading
 from importlib import resources
 
-from ..config import Config
-from ..db import DB
+from .tail import TailIngester
 
 log = logging.getLogger(__name__)
 HOOK_FILES = {"bash": "bash.sh", "zsh": "zsh.sh", "powershell": "powershell.ps1"}
@@ -46,44 +44,17 @@ def parse_line(line: str) -> dict | None:
         return None
 
 
-class ShellIngester:
-    def __init__(self, cfg: Config, db: DB, stop: threading.Event):
-        self.cfg, self.db, self.stop = cfg, db, stop
+class ShellIngester(TailIngester):
+    state_key, name = "shell_log_offset", "shell"
 
-    def ingest_once(self) -> int:
-        path = self.cfg.shell_log
-        if not path.exists():
-            return 0
-        offset = int(self.db.get_state("shell_log_offset", "0"))
-        size = path.stat().st_size
-        if size < offset:  # file was truncated/rotated
-            offset = 0
-        if size == offset:
-            return 0
-        n = 0
-        with open(path, "rb") as f:
-            f.seek(offset)
-            data = f.read()
-        # only consume complete lines
-        end = data.rfind(b"\n") + 1
-        for raw in data[:end].splitlines():
-            rec = parse_line(raw.decode("utf-8", "replace"))
-            if rec is None:
-                continue
-            if self.cfg.is_paused():
-                continue
-            self.db.insert("cmd", rec["cmd"], ts=rec["ts"], app=rec["shell"], title=rec["cwd"],
-                           meta={k: rec[k] for k in ("cwd", "exit", "duration", "pid", "shell")})
-            n += 1
-        self.db.set_state("shell_log_offset", str(offset + end))
-        return n
+    @property
+    def path(self):
+        return self.cfg.shell_log
 
-    def run(self) -> None:
-        log.info("shell ingester started (%s)", self.cfg.shell_log)
-        while not self.stop.is_set():
-            try:
-                self.ingest_once()
-            except Exception:
-                log.exception("shell ingest failed")
-            self.stop.wait(1.0)
-        self.ingest_once()
+    def handle(self, line: str) -> bool:
+        rec = parse_line(line)
+        if rec is None:
+            return False
+        self.db.insert("cmd", rec["cmd"], ts=rec["ts"], app=rec["shell"], title=rec["cwd"],
+                       meta={k: rec[k] for k in ("cwd", "exit", "duration", "pid", "shell")})
+        return True

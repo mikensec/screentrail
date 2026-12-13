@@ -7,7 +7,7 @@ screentrail is an **operator activity recorder**: an operator log that writes it
 | Captured | Why it matters on an engagement |
 |---|---|
 | Every shell command, with folder, exit code and duration | The core of the operator log: what was run, from where, and whether it worked |
-| AI agents (Claude Code, Codex, aider, …) starting and stopping, and the processes they spawned | Accountability for autonomous tooling: what the agent did, not just what you asked it to do |
+| AI agents (Claude Code, Codex, aider, opencode, …): sessions, the prompts they were given, every tool call with result and exit code (Claude Code hooks), and every process they spawned | Accountability for autonomous tooling: what the agent actually did, not just what you asked it to do |
 | Screenshots (with optional OCR) | Evidence of GUI work, consoles, C2 dashboards and web apps that leave no shell history |
 | Keystrokes per window | Reconstructs work typed into GUIs, RDP sessions and web consoles |
 | Operator notes (`strail note`) | Milestones, findings and decisions, timestamped inline with the activity |
@@ -54,7 +54,17 @@ strail export --since "2026-12-03 13:00" --until "2026-12-03 15:00" --speed 20 -
 Pair the video with `strail log` for the same window, so defenders can match each action against their telemetry and detections.
 
 ### 4. AI agent accountability
-When agents run tooling during an engagement, the operator is still responsible for what they do. screentrail records when each agent ran, from which folder, and the processes it spawned. You can show that agent activity stayed in scope, and explain any unexpected action. See *Known gaps* below.
+When agents run tooling during an engagement, the operator is still responsible for what they do. With `strail agent-hook install` and recording as root on Linux, screentrail captures:
+- the prompt each agent session was given (`agent_prompt`)
+- every tool call: the exact command, files written, URLs fetched, and status, exit code, duration and an output excerpt (`agent_tool`)
+- every process the agent or its children executed, from kernel events, including commands that last milliseconds (`agent_cmd`)
+
+```bash
+strail search -k agent_prompt -k agent_tool --since today --asc   # what was asked, what was done
+strail search 10.10.20 -k agent_tool -k agent_cmd                 # everything an agent ran against a subnet
+strail log --since today -k agent_prompt -k agent_tool -k agent_cmd -o agent-actions.md
+```
+That record lets you show that agent activity stayed in scope, and explain any unexpected action.
 
 ### 5. Proof of scope and rules of engagement
 A complete, timestamped trail protects the team. It shows what was **and was not** touched, when testing stopped, and that out-of-scope systems were left alone.
@@ -66,7 +76,8 @@ A complete, timestamped trail protects the team. It shows what was **and was not
 export SCREENTRAIL_HOME=~/engagements/ACME-2026-12/screentrail
 strail config                                   # edit retention_days, excluded_apps, ocr
 strail hook --install
-nohup strail record > /dev/null 2>&1 &
+strail agent-hook install                       # Claude Code: log every tool call
+sudo -E nohup strail record > /dev/null 2>&1 &  # root on Linux: kernel events for agent commands
 
 strail note -t start "Engagement start, ROE v1.2, scope 10.10.0.0/16"
 # ... work ...
@@ -87,6 +98,7 @@ The recording **will** contain sensitive client data, such as hostnames, credent
 - Start a shell command with a space to keep it out of the log.
 
 ## Known gaps (current version)
-- **Agent processes can be missed:** they're found by polling every 2 s, so very short-lived commands an agent spawns can be missed. Commands from your own shells are always captured through the shell hook.
+- **Agent commands without root:** without root, or on macOS and Windows, spawned processes are polled every 2 s and short commands can be missed. Agent hooks still record every tool call for Claude Code. Commands from your own shells are always captured through the shell hook.
+- **Agents without hooks:** for agents that have no hook integration yet, only spawned processes are recorded, not file edits or web requests.
 - **Network sessions aren't recorded:** commands typed inside SSH or RDP sessions are captured only as keystrokes and screenshots on the operator machine, not by a shell hook on the remote host.
 - **Timestamps:** these come from the operator machine's clock. Keep it NTP-synced, and record the time zone in your report, so the log lines up with defender telemetry.

@@ -1,7 +1,12 @@
 """Watches running processes. Logs when AI agents (claude, codex, aider, ... configurable)
 start and stop, and optionally the commands those agents spawn (any descendant process).
 
-Note: this polls, so processes that live shorter than `agents_interval` may be missed.
+Backends for the spawned commands:
+* kernel (Linux, root): process exec events pushed by the kernel; catches short commands.
+* poll (everywhere): a process scan every `agents_interval` s; commands that start and
+  finish between two scans are missed.
+Agent start/stop itself is always tracked by the scan (agents are long-lived), and the
+kernel backend also registers a new agent the moment it starts.
 """
 from __future__ import annotations
 
@@ -82,8 +87,11 @@ class AgentWatcher:
         self.patterns = [re.compile(p, re.I) for p in cfg.agent_patterns]
         self.known: dict[int, float] = {}     # pid -> create_time for all seen processes
         self.agents: dict[int, dict] = {}     # pid -> info for live agent processes
-        self.children: set[tuple[int, float]] = set()
         self.me = os.getpid()
+        self.lock = threading.RLock()
+        self.kernel_active = False
+        self.parents: dict[int, int] = {}     # from kernel fork events: child -> parent
+        self.kernel_missed = 0
 
     def is_agent(self, info: dict) -> bool:
         if info["pid"] == self.me:
@@ -102,6 +110,90 @@ class AgentWatcher:
         return None
 
     def tick(self, first: bool = False) -> None:
+        with self.lock:
+            self._tick(first)
+
+    # ---------- kernel backend callbacks ----------
+    def _ppid(self, pid: int) -> int | None:
+        if pid in self.parents:
+            return self.parents[pid]
+        try:
+            return psutil.Process(pid).ppid()
+        except psutil.Error:
+            return None
+
+    def kernel_ancestor(self, pid: int) -> int | None:
+        ppid, hops = self._ppid(pid), 0
+        while ppid and hops < 64:
+            if ppid in self.agents:
+                return ppid
+            ppid, hops = self._ppid(ppid), hops + 1
+        return None
+
+    def on_fork(self, parent: int, child: int) -> None:
+        with self.lock:
+            self.parents[child] = parent
+
+    def on_exit(self, pid: int) -> None:
+        with self.lock:
+            self.parents.pop(pid, None)
+
+    def on_exec(self, pid: int) -> None:
+        try:
+            info = _info(psutil.Process(pid))
+        except psutil.Error:
+            info = None
+        with self.lock:
+            if info is None:
+                if self.kernel_ancestor(pid) is not None:
+                    self.kernel_missed += 1   # exited before /proc could be read
+                return
+            if info["pid"] == self.me:
+                return
+            paused = self.cfg.is_paused()
+            self.known[pid] = info["started"]
+            if self.is_agent(info):
+                if pid in self.agents:
+                    return
+                info["name"] = next((n for n in info["names"]
+                                     if any(p.search(n) for p in self.patterns)), info["name"])
+                self.agents[pid] = info
+                if not paused:
+                    self.db.insert("agent", info["cmd"], ts=info["started"], app=info["name"],
+                                   title=info["cwd"],
+                                   meta={"event": "start", "pid": pid, "cwd": info["cwd"],
+                                         "user": info["user"], "started": info["started"],
+                                         "source": "kernel"})
+                return
+            if not self.cfg.track_agent_children or paused:
+                return
+            anc = self.kernel_ancestor(pid)
+            if anc is not None:
+                a = self.agents[anc]
+                self.db.insert("agent_cmd", info["cmd"], ts=info["started"], app=a["name"],
+                               title=info["cwd"],
+                               meta={"pid": pid, "agent_pid": anc, "agent": a["name"],
+                                     "cwd": info["cwd"], "source": "kernel"})
+
+    def start_kernel_backend(self) -> bool:
+        from .procevents import ProcEventListener, supported
+        if self.cfg.agents_backend == "poll" or not supported():
+            return False
+        listener = ProcEventListener(self.on_exec, self.on_fork, self.on_exit, self.stop)
+        try:
+            listener.open()
+        except OSError as e:
+            msg = "kernel process events unavailable (%s); using %.0fs polling, so " \
+                  "very short agent commands can be missed. Run as root to fix."
+            (log.warning if self.cfg.agents_backend == "kernel" else log.info)(
+                msg, e, self.cfg.agents_interval)
+            return False
+        threading.Thread(target=listener.run, name="procevents", daemon=True).start()
+        self.kernel_active = True
+        log.info("agent commands: kernel process events (every exec is seen)")
+        return True
+
+    def _tick(self, first: bool = False) -> None:
         infos: dict[int, dict] = {}
         for p in psutil.process_iter():
             if p.pid in self.known and self.known[p.pid] == _safe(p.create_time) \
@@ -132,14 +224,14 @@ class AgentWatcher:
                                    meta={"event": "start" if not first else "running",
                                          "pid": info["pid"], "cwd": info["cwd"], "user": info["user"],
                                          "started": info["started"]})
-            elif self.cfg.track_agent_children and not first:
+            elif self.cfg.track_agent_children and not first and not self.kernel_active:
                 anc = self.agent_ancestor(info, infos)
                 if anc is not None and not paused:
                     a = self.agents[anc]
                     self.db.insert("agent_cmd", info["cmd"], ts=info["started"], app=a["name"],
                                    title=info["cwd"],
                                    meta={"pid": info["pid"], "agent_pid": anc, "agent": a["name"],
-                                         "cwd": info["cwd"]})
+                                         "cwd": info["cwd"], "source": "poll"})
 
         # exited agents
         for pid in [pid for pid in self.agents if pid not in infos]:
@@ -153,9 +245,12 @@ class AgentWatcher:
         # forget dead pids
         for pid in [pid for pid in self.known if pid not in infos]:
             del self.known[pid]
+        for pid in [pid for pid in self.parents if pid not in infos and pid not in self.known]:
+            self.parents.pop(pid, None)
 
     def run(self) -> None:
         log.info("agent watcher started (%d patterns)", len(self.patterns))
+        self.start_kernel_backend()
         first = True
         while not self.stop.is_set():
             try:

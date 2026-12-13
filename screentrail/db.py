@@ -6,6 +6,9 @@ kind values:
   cmd        shell command (text = command line, meta: cwd, exit, shell, duration)
   agent      agent process started/stopped (text = command line, meta: pid, event, cwd)
   agent_cmd  a process spawned by an agent (text = command line, meta: pid, agent_pid)
+  agent_tool   a tool call made by an agent, from its hooks (text = command / file / url,
+               meta: tool, status, exit, duration_ms, stdout/stderr excerpt, session_id)
+  agent_prompt a prompt given to an agent (from its hooks)
   note       a marker written by the operator or an agent (`strail note`, MCP add_note)
 """
 from __future__ import annotations
@@ -17,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-KINDS = ("frame", "keys", "cmd", "agent", "agent_cmd", "note")
+KINDS = ("frame", "keys", "cmd", "agent", "agent_cmd", "agent_tool", "agent_prompt", "note")
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -159,6 +162,13 @@ class DB:
         sql += " ORDER BY ts ASC"
         with self.lock:
             return [row_to_dict(r) for r in self.conn.execute(sql, params)]
+
+    def find_by_meta(self, kind: str, key: str, value) -> dict[str, Any] | None:
+        with self.lock:
+            r = self.conn.execute(
+                "SELECT * FROM events WHERE kind=? AND json_extract(meta, ?) = ? "
+                "ORDER BY id DESC LIMIT 1", (kind, f"$.{key}", value)).fetchone()
+        return row_to_dict(r) if r else None
 
     def nearest_frame(self, ts: float) -> dict[str, Any] | None:
         with self.lock:

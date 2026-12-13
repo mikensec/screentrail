@@ -1,4 +1,32 @@
+# Python
 __pycache__/
+*.py[cod]
 *.egg-info/
+build/
+dist/
+.eggs/
+.venv/
+venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# recordings and exports: never commit captured data
+.screentrail/
+*.db
+*.db-wal
+*.db-shm
 *.mp4
+frames/
+shell.log
+agent_hooks.log
+activity-log*.md
+activity-log*.csv
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
