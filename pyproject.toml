@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "screentrail"
+version = "0.1.0"
+description = "Local screen, keystroke, shell and agent activity recorder with search, MP4 export and an MCP server."
+requires-python = ">=3.10"
+dependencies = [
+  "mss>=9",
+  "pillow>=10",
+  "pynput>=1.7",
+  "psutil>=5.9",
+  "mcp>=1.2",
+]
+
+[project.optional-dependencies]
+ocr = ["pytesseract>=0.3"]
+ffmpeg = ["imageio-ffmpeg>=0.5"]
+dev = ["pytest"]
+
+[project.scripts]
+strail = "screentrail.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["screentrail*"]
+
+[tool.setuptools.package-data]
+screentrail = ["hooks/*"]
