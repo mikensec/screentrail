@@ -48,12 +48,14 @@ class ScreenRecorder:
         return img
 
     def changed(self, img: Image.Image) -> bool:
-        thumb = img.convert("L").resize((160, 90))
-        prev, self.prev_thumb = self.prev_thumb, thumb
-        if prev is None:
+        # compare at 1/4 resolution: a one-word edit is ~0.02-0.03% of pixels there,
+        # a blinking text cursor ~0.006%, so the default 0.01% threshold keeps edits only
+        small = img.convert("L").reduce(4)
+        prev, self.prev_thumb = self.prev_thumb, small
+        if prev is None or prev.size != small.size:
             return True
-        diff = ImageChops.difference(thumb, prev).point(lambda p: 255 if p > 24 else 0)
-        changed_pct = 100.0 * sum(diff.histogram()[255:]) / (160 * 90)
+        diff = ImageChops.difference(small, prev).point(lambda p: 255 if p > 24 else 0)
+        changed_pct = 100.0 * diff.histogram()[255] / (small.width * small.height)
         return changed_pct >= self.cfg.screen_change_threshold
 
     def save(self, img: Image.Image, ts: float) -> Path:

@@ -19,7 +19,7 @@ The OCR tests use synthetic, text-heavy 1920×1080 screens (a terminal, a code e
 | OCR time after a full screen change | 0.9–2.1 s | 0.9–2.4 s |
 | Word recall | 96–100% | 96–100% |
 
-Without OCR, a capture costs about 27 ms per frame (grab 13.5 ms + change detection 9 ms + JPEG encode 5 ms), which is around 1% of one core at a 2-second interval.
+Without OCR, a capture costs about 22 ms per frame (grab 13 ms + change detection 4 ms + JPEG encode 5 ms), which is around 1% of one core at a 2-second interval. Change detection compares frames at 1/4 resolution: deleting a single word (0.02–0.03% of pixels) counts as a change, while a blinking text cursor (about 0.006%) does not.
 
 ## Full results
 
@@ -55,9 +55,9 @@ CPU cores: 4 · Python 3.13.18 · linux · tesseract 5.3.4
 
 | step | cost |
 | --- | --- |
-| screen grab + resize | 13.5 ms |
-| change detection | 9.0 ms |
-| JPEG encode | 4.9 ms |
+| screen grab + resize | 13.1 ms |
+| change detection | 4.1 ms |
+| JPEG encode | 5.2 ms |
 | JPEG size (text-heavy 1080p) | 204 KB |
 | disk per 8h if the screen changes every capture (2s) | 2.8 GB |
 

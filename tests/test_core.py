@@ -89,6 +89,13 @@ def test_screen_change_detection(env):
     assert rec.changed(a) is True
     assert rec.changed(a.copy()) is False
     assert rec.changed(b) is True
+    # a one-word edit in a terminal must count as a change
+    from screentrail.benchmark.screens import render, screen_lines
+    lines = screen_lines("terminal", seed=1)
+    assert rec.changed(render("terminal", lines)) is True
+    edited = [list(x) for x in lines]; edited[10] = edited[10][:-1]
+    assert rec.changed(render("terminal", edited)) is True
+    assert rec.changed(render("terminal", edited)) is False
 
 
 def test_program_names():

@@ -33,7 +33,7 @@ class Config:
     screen_monitor: int = 0             # 0 = all monitors stitched, 1..n = a single monitor
     screen_max_width: int = 1920        # downscale wider captures
     screen_jpeg_quality: int = 70
-    screen_change_threshold: float = 0.6  # % of pixels that must change to keep a frame
+    screen_change_threshold: float = 0.01  # % of pixels (at 1/4 scale) that must change to keep a frame
     ocr: str = "auto"                   # "auto" (use tesseract if installed), "on", "off"
     ocr_lang: str = "eng"               # tesseract language(s), e.g. "eng+spa"
     ocr_band_height: int = 216          # px per cached band; 0 = OCR whole frame every time
