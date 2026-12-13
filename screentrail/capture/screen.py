@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
 import time
 from datetime import datetime
@@ -13,6 +12,7 @@ from PIL import Image, ImageChops
 
 from ..config import Config
 from ..db import DB
+from ..ocr import OcrEngine, OcrWorker, tesseract_available
 from .window import active_window
 
 log = logging.getLogger(__name__)
@@ -21,17 +21,10 @@ log = logging.getLogger(__name__)
 def ocr_available(cfg: Config) -> bool:
     if cfg.ocr == "off":
         return False
-    try:
-        import pytesseract  # noqa: F401
-    except ImportError:
-        if cfg.ocr == "on":
-            log.warning("ocr=on but pytesseract is not installed (pip install pytesseract)")
-        return False
-    if not shutil.which("tesseract"):
-        if cfg.ocr == "on":
-            log.warning("ocr=on but the tesseract binary is not on PATH")
-        return False
-    return True
+    ok = tesseract_available()
+    if not ok and cfg.ocr == "on":
+        log.warning("ocr=on but tesseract is missing (pip install pytesseract + tesseract binary)")
+    return ok
 
 
 class ScreenRecorder:
@@ -39,6 +32,10 @@ class ScreenRecorder:
         self.cfg, self.db, self.stop = cfg, db, stop
         self.prev_thumb: Image.Image | None = None
         self.use_ocr = ocr_available(cfg)
+        self.ocr_worker = None
+        if self.use_ocr:
+            engine = OcrEngine(lang=cfg.ocr_lang, band_height=cfg.ocr_band_height)
+            self.ocr_worker = OcrWorker(engine, db, stop)
 
     def grab(self, sct) -> Image.Image:
         mon = sct.monitors[self.cfg.screen_monitor] if self.cfg.screen_monitor < len(sct.monitors) \
@@ -67,18 +64,10 @@ class ScreenRecorder:
         img.save(path, "JPEG", quality=self.cfg.screen_jpeg_quality)
         return path
 
-    def ocr(self, img: Image.Image) -> str:
-        if not self.use_ocr:
-            return ""
-        import pytesseract
-        try:
-            return pytesseract.image_to_string(img)
-        except Exception as e:  # never let OCR kill recording
-            log.debug("ocr failed: %s", e)
-            return ""
-
     def run(self) -> None:
         log.info("screen recorder started (every %.1fs, ocr=%s)", self.cfg.screen_interval, self.use_ocr)
+        if self.ocr_worker:
+            self.ocr_worker.start()
         with mss.mss() as sct:
             while not self.stop.is_set():
                 started = time.time()
@@ -87,6 +76,10 @@ class ScreenRecorder:
                 except Exception:
                     log.exception("screen capture failed")
                 self.stop.wait(max(0.1, self.cfg.screen_interval - (time.time() - started)))
+        if self.ocr_worker:
+            self.ocr_worker.join()
+            log.info("ocr: %d frames done, %d skipped, %.1fs busy", self.ocr_worker.done,
+                     self.ocr_worker.skipped, self.ocr_worker.busy_seconds)
 
     def tick(self, sct) -> int | None:
         if self.cfg.is_paused():
@@ -99,5 +92,10 @@ class ScreenRecorder:
         if not self.changed(img):
             return None
         path = self.save(img, ts)
-        return self.db.insert("frame", self.ocr(img), ts=ts, app=app, title=title, path=str(path),
-                              meta={"w": img.width, "h": img.height})
+        meta = {"w": img.width, "h": img.height}
+        if self.ocr_worker:
+            meta["ocr"] = "pending"
+        event_id = self.db.insert("frame", "", ts=ts, app=app, title=title, path=str(path), meta=meta)
+        if self.ocr_worker:
+            self.ocr_worker.submit(event_id, img, meta)
+        return event_id

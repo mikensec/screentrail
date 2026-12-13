@@ -113,6 +113,29 @@ def cmd_prune(args, cfg):
     print(f"removed {prune(cfg, DB(cfg.db_path))} frames older than {cfg.retention_days} days")
 
 
+def cmd_note(args, cfg):
+    text = " ".join(args.text)
+    eid = DB(cfg.db_path).insert("note", text, app="operator", title=args.tag or "",
+                                 meta={"tag": args.tag or "", "by": "operator"})
+    print(f"note #{eid} saved")
+
+
+def cmd_log(args, cfg):
+    from .export import activity_log
+    text = activity_log(DB(cfg.db_path), parse_time(args.since), parse_time(args.until),
+                        kinds=args.kind, fmt=args.format)
+    if args.output:
+        Path(args.output).write_text(text)
+        print(f"wrote {args.output}")
+    else:
+        print(text)
+
+
+def cmd_bench(args, cfg):
+    from .benchmark.run import main as bench
+    print(bench(quick=args.quick))
+
+
 def cmd_config(args, cfg):
     print(write_default_config())
 
@@ -162,6 +185,24 @@ def main(argv=None):
     pr = sub.add_parser("prune", help="delete data older than retention_days")
     pr.add_argument("--days", type=int)
     pr.set_defaults(fn=cmd_prune)
+
+    n = sub.add_parser("note", help="add a timestamped note/milestone to the timeline")
+    n.add_argument("text", nargs="+")
+    n.add_argument("-t", "--tag", help="short label, e.g. milestone, finding, deconfliction")
+    n.set_defaults(fn=cmd_note)
+
+    lg = sub.add_parser("log", help="export a chronological activity log (md/csv/jsonl)")
+    lg.add_argument("--since", required=True)
+    lg.add_argument("--until", default="now")
+    lg.add_argument("-k", "--kind", action="append", choices=KINDS,
+                    help="default: cmd, agent, agent_cmd, note")
+    lg.add_argument("-f", "--format", choices=["md", "csv", "jsonl"], default="md")
+    lg.add_argument("-o", "--output")
+    lg.set_defaults(fn=cmd_log)
+
+    b = sub.add_parser("bench", help="measure capture/OCR/search performance on this machine")
+    b.add_argument("--quick", action="store_true", help="shorter run")
+    b.set_defaults(fn=cmd_bench)
 
     sub.add_parser("config", help="write default config.json and print its path").set_defaults(fn=cmd_config)
 

@@ -103,3 +103,35 @@ def test_parse_time():
     assert abs(parse_time("2h") - (now - 7200)) < 2
     assert parse_time("1700000000") == 1700000000.0
     assert parse_time("") is None
+
+
+def test_notes_and_activity_log(env):
+    from screentrail.export import activity_log
+    cfg, db = env
+    db.insert("cmd", "nmap -sV 10.0.0.5", ts=1000, app="bash",
+              meta={"cwd": "/eng", "exit": 0, "shell": "bash", "duration": 12.0})
+    db.insert("note", "initial access | WS-14", ts=1001, title="milestone",
+              meta={"tag": "milestone", "by": "operator"})
+    db.insert("keys", "password123", ts=1002)
+    md = activity_log(db, 0, 2000)
+    assert "nmap -sV 10.0.0.5" in md and "initial access \\| WS-14" in md
+    assert "password123" not in md                       # keystrokes excluded by default
+    csv_out = activity_log(db, 0, 2000, fmt="csv")
+    assert csv_out.splitlines()[0].startswith("id,time_local,unix_ts,kind,actor")
+
+
+@pytest.mark.skipif(not __import__("screentrail.ocr", fromlist=["x"]).tesseract_available(),
+                    reason="tesseract not installed")
+def test_ocr_band_cache():
+    from screentrail.benchmark.screens import edit_lines, render, screen_lines, word_recall
+    from screentrail.ocr import OcrEngine
+    eng = OcrEngine()
+    lines = screen_lines("webpage", seed=1)
+    text, st = eng.ocr(render("webpage", lines))
+    assert st["mode"] == "whole" and word_recall([w for l in lines for w in l], text) > 0.9
+    _, st = eng.ocr(render("webpage", lines))
+    assert st["mode"] == "cache" and st["ocr_bands"] == 0
+    lines = edit_lines(lines, seed=7)
+    text, st = eng.ocr(render("webpage", lines))
+    assert st["mode"] == "bands" and st["ocr_bands"] <= 2
+    assert word_recall([w for l in lines for w in l], text) > 0.9

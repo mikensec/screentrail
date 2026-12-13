@@ -35,6 +35,8 @@ class Config:
     screen_jpeg_quality: int = 70
     screen_change_threshold: float = 0.6  # % of pixels that must change to keep a frame
     ocr: str = "auto"                   # "auto" (use tesseract if installed), "on", "off"
+    ocr_lang: str = "eng"               # tesseract language(s), e.g. "eng+spa"
+    ocr_band_height: int = 216          # px per cached band; 0 = OCR whole frame every time
     # keyboard
     keys_enabled: bool = True
     keys_idle_flush: float = 5.0        # seconds of no typing before a chunk is saved

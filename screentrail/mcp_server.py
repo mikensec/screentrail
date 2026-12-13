@@ -19,12 +19,13 @@ mcp = _Server(
     "screentrail",
     instructions=(
         "Search and review what happened on this computer: screenshots (with OCR text when "
-        "enabled), typed text, shell commands, and AI agent processes. Times accept relative "
+        "enabled), typed text, shell commands, AI agent processes and operator notes. "
+        "Times accept relative "
         "values like '30m', '2h', '1d', or ISO dates. Use get_frame to look at a screenshot."
     ),
 )
 
-Kind = Literal["frame", "keys", "cmd", "agent", "agent_cmd"]
+Kind = Literal["frame", "keys", "cmd", "agent", "agent_cmd", "note"]
 
 
 def _fmt(e: dict, max_text: int = 500) -> dict:
@@ -104,6 +105,23 @@ def export_video(since: str, until: str = "now", output: str = "", speed: float 
     res = export_mp4(db, out, since=parse_time(since), until=parse_time(until), speed=speed)
     res["start"], res["end"] = fmt_ts(res.pop("start_ts")), fmt_ts(res.pop("end_ts"))
     return res
+
+
+@mcp.tool()
+def add_note(text: str, tag: str = "") -> dict:
+    """Write a timestamped note into the activity timeline (e.g. a milestone, finding, or
+    why something was done). tag: optional short label like 'finding' or 'milestone'."""
+    eid = db.insert("note", text, app="agent", title=tag, meta={"tag": tag, "by": "mcp"})
+    return {"id": eid, "time": fmt_ts(db.get(eid)["ts"])}
+
+
+@mcp.tool()
+def activity_log(since: str, until: str = "now", kinds: list[Kind] | None = None,
+                 fmt: Literal["md", "csv", "jsonl"] = "md") -> str:
+    """Export a chronological activity log for a time window (default: everything except
+    screenshots and keystrokes) as Markdown, CSV or JSONL — for reports and deconfliction."""
+    from .export import activity_log as build
+    return build(db, parse_time(since), parse_time(until), kinds=kinds, fmt=fmt)
 
 
 @mcp.tool()

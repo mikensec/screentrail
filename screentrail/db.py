@@ -6,6 +6,7 @@ kind values:
   cmd        shell command (text = command line, meta: cwd, exit, shell, duration)
   agent      agent process started/stopped (text = command line, meta: pid, event, cwd)
   agent_cmd  a process spawned by an agent (text = command line, meta: pid, agent_pid)
+  note       a marker written by the operator or an agent (`strail note`, MCP add_note)
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-KINDS = ("frame", "keys", "cmd", "agent", "agent_cmd")
+KINDS = ("frame", "keys", "cmd", "agent", "agent_cmd", "note")
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -42,7 +43,7 @@ CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
     INSERT INTO events_fts(events_fts, rowid, text, title, app)
     VALUES ('delete', old.id, old.text, old.title, old.app);
 END;
-CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE ON events BEGIN
+CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE OF text, title, app ON events BEGIN
     INSERT INTO events_fts(events_fts, rowid, text, title, app)
     VALUES ('delete', old.id, old.text, old.title, old.app);
     INSERT INTO events_fts(rowid, text, title, app) VALUES (new.id, new.text, new.title, new.app);
@@ -75,6 +76,17 @@ class DB:
     def update_text(self, event_id: int, text: str) -> None:
         with self.lock:
             self.conn.execute("UPDATE events SET text=? WHERE id=?", (text, event_id))
+            self.conn.commit()
+
+    def update_meta(self, event_id: int, meta: dict) -> None:
+        with self.lock:
+            self.conn.execute("UPDATE events SET meta=? WHERE id=?", (json.dumps(meta), event_id))
+            self.conn.commit()
+
+    def update_text_meta(self, event_id: int, text: str, meta: dict) -> None:
+        with self.lock:
+            self.conn.execute("UPDATE events SET text=?, meta=? WHERE id=?",
+                              (text, json.dumps(meta), event_id))
             self.conn.commit()
 
     def get_state(self, key: str, default: str | None = None) -> str | None:
